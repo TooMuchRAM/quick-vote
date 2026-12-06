@@ -511,7 +511,6 @@ async function booth(id) {
   } catch (err) {
     if (err.status === 404) return show('<section class="card narrow"><h1>Poll not found</h1><p>Check the link.</p></section>');
   }
-  if (poll.status === 'open') return boothSetup(id, poll.title);
   const choices = poll.choices || [];
   show(`
     <section class="card narrow">
@@ -519,9 +518,12 @@ async function booth(id) {
       ${poll.description ? `<p class="muted">${esc(poll.description)}</p>` : ''}
       ${choices.length ? `<h2>Choices</h2>
       <ul class="poll-choices">${choices.map((c) => `<li>${safeImg(c.image) ? `<img src="${safeImg(c.image)}" alt="">` : ''}<span>${esc(c.label)}</span></li>`).join('')}</ul>` : ''}
+      ${poll.status === 'open' ? '<div class="row"><button class="button big" type="button" id="open-voting">Open voting</button></div>' : ''}
       ${poll.status === 'closed' ? '<p class="notice">Voting has closed. The organiser is waiting for every booth to send its votes.</p>' : ''}
     </section>
     <section class="card narrow" id="poll-result" hidden></section>`);
+  const openBtn = document.getElementById('open-voting');
+  if (openBtn) openBtn.addEventListener('click', () => boothSetup(id, poll.title));
   if (poll.status !== 'final') return;
   const box = document.getElementById('poll-result');
   try {

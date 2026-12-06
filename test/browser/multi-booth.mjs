@@ -19,7 +19,8 @@ const url = `http://localhost:8000/#/p/${id}`;
 // 1. Log in on a fresh page load.
 const w = openPage(url);
 await sleep(700);
-check('open poll link goes straight to booth setup', !!q(w, '#booth-form') && !q(w, '#open-voting'));
+check('poll shown before voting', !q(w, '#booth-form') && !!q(w, '#open-voting'));
+q(w, '#open-voting').click();
 q(w, '#booth-name').value = 'Class 1';
 q(w, '#booth-pass').value = 'secret';
 submit(w, '#booth-form');
@@ -68,7 +69,8 @@ check('server received 2 ballots', (await get(`/api/polls/${id}/admin`, adminKey
 // 6. A second booth uses a show of hands.
 const wh = openPage(url);
 await sleep(700);
-check('open poll link goes straight to booth setup', !!q(wh, '#booth-form') && !q(wh, '#open-voting'));
+check('poll shown before voting', !q(wh, '#booth-form') && !!q(wh, '#open-voting'));
+q(wh, '#open-voting').click();
 q(wh, '#booth-name').value = 'Class 3';
 q(wh, '#booth-pass').value = 'secret';
 q(wh, 'input[name=mode][value=hands]').checked = true;
