@@ -1,4 +1,4 @@
-// Instant-runoff count. Shared by the admin page, the results page, the booth page and the tests.
+// Instant-runoff count. Shared by the admin page, the results page, the vote page and the tests.
 //
 // choiceIds: array of choice ids, in poll order.
 // rankings:  array of ballots. A ballot is an array of choice ids, best first.
@@ -63,77 +63,4 @@ export function tally(choiceIds, rankings) {
   const finishing = [...winners, ...runnersUp, ...[...eliminatedOrder].reverse()];
   const unplaced = choiceIds.filter((id) => !finishing.includes(id));
   return { rounds, winners, order: [...finishing, ...unplaced], ballotCount: totalWeight };
-}
-
-const MAX_MANUAL = 5000;
-const clampCount = (n) => Math.min(Math.max(parseInt(n, 10) || 0, 0), MAX_MANUAL);
-
-// A show of hands gives a first choice only. Each hand becomes a one-choice ballot.
-export function manualBallots(counts) {
-  const out = [];
-  for (const [choiceId, n] of Object.entries(counts || {})) {
-    for (let i = 0; i < clampCount(n); i += 1) out.push([Number(choiceId)]);
-  }
-  return out;
-}
-
-// Estimate the later choices of a show of hands.
-// Take the ranked ballots that have the same first choice. Copy how they rank the later choices.
-// Each pattern gets a part of the hands in the same proportion as it has among those ranked ballots.
-// With no ranked ballot for a first choice, the hands stay one-choice ballots.
-export function estimateBallots(choiceIds, ranked, counts) {
-  const byFirst = new Map();
-  for (const r of ranked) {
-    const ranking = r.filter((id) => choiceIds.includes(id));
-    if (ranking.length === 0) continue;
-    if (!byFirst.has(ranking[0])) byFirst.set(ranking[0], new Map());
-    const patterns = byFirst.get(ranking[0]);
-    const key = ranking.join(',');
-    if (!patterns.has(key)) patterns.set(key, { ranking, n: 0 });
-    patterns.get(key).n += 1;
-  }
-  const out = [];
-  for (const [choiceId, raw] of Object.entries(counts || {})) {
-    const id = Number(choiceId);
-    const hands = clampCount(raw);
-    if (hands === 0) continue;
-    const patterns = byFirst.get(id);
-    if (!patterns) {
-      out.push({ ranking: [id], weight: hands });
-      continue;
-    }
-    const total = [...patterns.values()].reduce((sum, p) => sum + p.n, 0);
-    for (const p of patterns.values()) out.push({ ranking: p.ranking, weight: (hands * p.n) / total });
-  }
-  return out;
-}
-
-// Build the list of ballots for the overall count.
-// ballots: [{ booth, ranking }]. manual: [{ booth, counts }].
-// mode 'ballot': every ballot is one vote.
-// mode 'site':   each group is one vote. The vote is the full order from that group's own count.
-//                A tie inside a group is settled by poll order.
-// handsMode 'first':    a show of hands counts as first choices only (mode 'ballot').
-// handsMode 'estimate': the later choices of a show of hands are estimated from the ranked ballots (mode 'ballot').
-// Groups with the same name (ignoring case and spaces at the ends) are one group.
-export function collect(choiceIds, ballots, manual, mode, handsMode = 'first') {
-  const sites = new Map();
-  const site = (name) => {
-    const key = String(name).trim().toLowerCase();
-    if (!sites.has(key)) sites.set(key, []);
-    return sites.get(key);
-  };
-  for (const b of ballots) site(b.booth).push(b.ranking);
-  for (const m of manual) site(m.booth).push(...manualBallots(m.counts));
-
-  if (mode === 'site') {
-    return [...sites.values()]
-      .filter((rankings) => rankings.length > 0)
-      .map((rankings) => tally(choiceIds, rankings).order);
-  }
-  if (handsMode === 'estimate') {
-    const ranked = ballots.map((b) => b.ranking);
-    return [...ranked, ...manual.flatMap((m) => estimateBallots(choiceIds, ranked, m.counts))];
-  }
-  return [...sites.values()].flat();
 }

@@ -1,5 +1,5 @@
 # Quick Vote with Docker Compose or Podman Compose.
-#   1. Make a file named .env next to this one, with a line:  CREATE_CODE=<a long random string>
+#   1. Make a file named .env next to this one, with a line:  CREATE_CODE=<a long random string>  (the admin password)
 #   2. docker compose up -d        (or: podman compose up -d)
 #   3. Open http://localhost:8080
 # See DOCKER.md.

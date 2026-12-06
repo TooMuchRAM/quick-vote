@@ -32,16 +32,16 @@ docker run -d --name quick-vote \
 
 With Podman, use the same commands and write `podman` in place of `docker`.
 
-Open `http://localhost:8080`. Click **Make a multi-booth poll**. There is no Connect page to fill in: the site finds the server by its own address. Enter the organiser code when the form asks for it.
+Open `http://localhost:8080`. The site finds the server by its own address. On the home page, enter the **admin password** (the `CREATE_CODE` from your `.env` file), then make a poll and share its **P-link** with the voters.
 
-To make a good organiser code, run `openssl rand -base64 24`. Keep it in a password manager.
+To make a good admin password, run `openssl rand -base64 24`. Keep it in a password manager.
 
 ## Docker Compose (or Podman Compose)
 
 1. Make a file named `.env` next to `compose.yaml`, with this line:
 
    ```
-   CREATE_CODE=<a long random string>
+   CREATE_CODE=<a long random string>   # the admin password
    ```
 2. Start it:
 
@@ -64,11 +64,11 @@ It listens on port 8080 and keeps its data in `./data`.
 ## A school-wide vote, step by step
 
 1. Run the container on a computer that all the classrooms can reach, for example `http://vote.school.local:8080` (see "Let other devices reach it").
-2. Open that address. Make a multi-booth poll with the organiser code. Save the admin link that the page shows. This browser also lists the poll on its home page.
-3. Send the **booth link** to one booth host in each class. Send the booth password in a separate message.
-4. Each class opens the link on a tablet or a laptop. Each pupil taps the choices in order. A class with no device can count hands, and the host enters the totals.
-5. When the time is up, press **Close voting** on the admin page. Wait until every booth shows "All received". Press **Finalise results**.
-6. Share the overall result on the school screens. Each booth shows its own result too.
+2. Open that address. Enter the **admin password** on the home page and make a poll. The home page lists every poll on the server, so you can always find the admin page again.
+3. Send the **P-link** to everyone who should vote.
+4. Each voter opens the P-link on a phone, a tablet or a computer, enters their **name**, taps the choices in order, and presses **Cast my vote**. A device with no signal saves the vote and sends it when the signal returns.
+5. On the admin page you see the results and every response (name and ranking). You can edit or delete a response. When voting is done, press **Close vote** (the poll can be reopened), then **Finalise results** to lock it.
+6. On a finalised poll, tick **share the results** to publish the public results link. Share it on the school screens.
 
 ## Settings
 
@@ -76,7 +76,7 @@ Set these with `-e NAME=value`, or in `compose.yaml`.
 
 | Name | Default | What it does |
 |---|---|---|
-| `CREATE_CODE` | none | The organiser code. A person needs it to make a poll. **Set it.** Without it, anyone who can reach the server can make polls. |
+| `CREATE_CODE` | none | The admin password. A person needs it on the home page to make a poll, and it opens the admin page of every poll on this server. **Set it.** Without it, anyone who can reach the server can make polls. |
 | `PORT` | `8080` | The port inside the container. Change the left side of `-p` to change the port on the host. |
 | `DATA_DIR` | `/data` | The folder for the database file `quick-vote.db`. |
 | `ALLOW_INDEXING` | off | By default the server tells search engines not to index it. Set to `1` for a public site. |
@@ -86,7 +86,7 @@ Set these with `-e NAME=value`, or in `compose.yaml`.
 
 - **Find the address.** On the server, find its network name or IP address, for example `192.168.1.20`. Other devices open `http://192.168.1.20:8080`.
 - **Open the port.** Allow port 8080 in the server's firewall.
-- **Use HTTPS if you can.** On plain `http://`, booth passwords travel across the network without encryption, and the browser does not offer the offline cache of the site. A booth still works, and it still saves votes when the signal drops. For a school network, put a reverse proxy with a certificate in front of the container. For example, with Caddy:
+- **Use HTTPS if you can.** On plain `http://`, votes (with voter names) travel across the network without encryption, and the browser does not offer the offline cache of the site. The app still works, and it still saves votes when the signal drops. For a school network, put a reverse proxy with a certificate in front of the container. For example, with Caddy:
 
   ```
   vote.example.org {
@@ -136,8 +136,8 @@ The server serves only the site files, and it sets `X-Robots-Tag: noindex` (unle
 
 ## Security checklist
 
-- Set `CREATE_CODE`.
+- Set `CREATE_CODE` (the admin password).
 - Use HTTPS if the server is reachable by more than a trusted room or network.
-- Keep the admin link private. It is the only key to the results.
-- Back up the volume, and keep the backup private. It holds all polls and ballots.
+- Keep the admin password private. It opens the admin page of every poll on this server, where the voter names are visible.
+- Back up the volume, and keep the backup private. It holds all polls and ballots, including the voter names.
 - Update the image when a new version is released.

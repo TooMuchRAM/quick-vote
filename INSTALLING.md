@@ -1,6 +1,6 @@
 # Installing Quick Vote
 
-This guide sets up your own Quick Vote *voting centre* on Cloudflare, and publishes the site. You need this for **multi-booth polls**. Single-booth polls need no setup: open the site and click "Make a single-booth poll".
+This guide sets up your own Quick Vote server on Cloudflare, and publishes the site. Every poll runs on this server: the organiser makes a poll with the admin password, and voters use the P-link.
 
 It takes about 20 minutes. You do it once.
 
@@ -11,7 +11,7 @@ It takes about 20 minutes. You do it once.
 | Part | What it does | Where it runs |
 |---|---|---|
 | The site | The pages that people open (HTML, CSS and JavaScript, no build step) | GitHub Pages, or any static host |
-| The Worker | A small program with an API. It checks passwords and adds up the votes | Cloudflare Workers |
+| The Worker | A small program with an API. It checks the admin password and adds up the votes | Cloudflare Workers |
 | The database | Stores polls and ballots | Cloudflare D1 |
 
 The site talks to the Worker. People can use your site with a Worker that you run, and you can run your own copy of the site too.
@@ -112,9 +112,9 @@ ALLOWED_ORIGIN = "https://<your-name>.github.io"
 
 This stops other websites from calling your Worker from a browser. Use `"*"` only while you test.
 
-## 5. Set the organiser code
+## 5. Set the admin password
 
-The organiser code stops strangers from making polls on your Worker. It is a Worker *secret*. Choose a long random string, for example the output of:
+The admin password stops strangers from making polls on your Worker, and it opens the admin page of every poll. It is a Worker *secret*. Choose a long random string, for example the output of:
 
 ```sh
 openssl rand -base64 24
@@ -145,7 +145,7 @@ A new secret can take about 10 seconds to apply. Test the Worker:
 curl https://quick-vote.<your-name>.workers.dev/api/ping
 ```
 
-You should see `{"ok":true,"createCodeRequired":true}`.
+You should see `{"ok":true,"adminPasswordRequired":true}`.
 
 ## 7. Publish the site
 
@@ -170,26 +170,28 @@ The second address (your repository) is optional.
 
 Any static host works. Upload these files from the repository root: `index.html`, `ranked-choice-voting.html`, `styles.css`, `config.js`, `sw.js`, `favicon.svg`, `robots.txt`, `sitemap.xml`, the `js/` folder and the `assets/` folder. The host must use `https://`, so that the offline cache works.
 
-## 8. Connect and test
+## 8. Point the site at the Worker, and test
 
-1. Open your site.
-2. Click **Make a multi-booth poll**. The site asks you to connect.
-3. Enter the Worker address and the organiser code. Click **Connect**. The page checks both.
-4. Make a test poll with two choices. Open its booth link on your phone. Cast a vote. Open the admin page. You should see one ballot.
-
-The site saves the Worker address and the code in your browser. The booth, admin and results links carry the Worker address, so other devices need no setup. A link with an unknown address first asks the person to confirm it.
-
-### Optional: a default address
-
-`config.js` is empty by default. Each visitor then connects to a voting centre on the Connect page, and the site remembers the address in that browser. You do not need to edit `config.js`.
-
-To give visitors one voting centre with no setup, put its address in `config.js`:
+The site needs to know the Worker address, so set it as the default in `config.js`:
 
 ```js
 window.QUICK_VOTE_API = 'https://quick-vote.<your-name>.workers.dev';
 ```
 
-Visitors still need the organiser code to make a poll. Booth hosts need nothing: the booth link carries the address.
+Commit and push the change, and wait for the Pages build.
+
+Then:
+
+1. Open your site.
+2. Enter the **admin password** on the home page. Then make a test poll with two choices.
+3. Open the poll's **P-link** on your phone. Enter a name, rank the choices, and cast a vote.
+4. Open the admin page (the home page lists your polls). You should see one response with the name, and the Close vote button.
+
+The site saves the admin password in your browser, and saves the admin link of each poll that you make in that browser. Other devices need no setup: the P-link, the admin link and the results link all work directly.
+
+### No default address
+
+Leave `config.js` empty only if you serve the site from the Worker itself (see [DOCKER.md](DOCKER.md)). A static site with an empty `config.js` cannot reach the API.
 
 ## Updating
 
@@ -205,21 +207,20 @@ If a release changes `worker/schema.sql`, its notes say how to change an existin
 
 ## Security checklist
 
-- Set `CREATE_CODE` before you share the Worker address.
+- Set `CREATE_CODE` (the admin password) before you share the Worker address.
 - Set `ALLOWED_ORIGIN` to your site.
 - Give the API token an end date. Delete it when you finish. A later `wrangler deploy` then needs a new token, or `wrangler login`.
 - Never commit `.env`, `.dev.vars` or a token.
-- Change the organiser code if it leaks: `npx wrangler secret put CREATE_CODE`.
+- Change the admin password if it leaks: `npx wrangler secret put CREATE_CODE`.
 
 ## Troubleshooting
 
 | Symptom | Cause and fix |
 |---|---|
-| The Connect page says "Cannot reach" | The address is wrong, or `ALLOWED_ORIGIN` does not match the site's origin. Check both. |
-| "This voting centre needs an organiser code" | The Worker has `CREATE_CODE`. Enter it on the Connect page. |
-| "The organiser code is wrong" right after `secret put` | Wait about 10 seconds and try again. |
-| "That address does not look like a Quick Vote voting centre" | The address points to something else. Use the `workers.dev` address that `wrangler deploy` printed. |
-| A booth shows "Cannot reach the voting centre properly" | The Worker refused a request. The text shows the reason. Votes on the device are safe. |
+| The home page says "Cannot reach the server" | `config.js` is empty or points at the wrong address, or `ALLOWED_ORIGIN` does not match the site's origin. Check all three. |
+| "The admin password is wrong" right after `secret put` | Wait about 10 seconds and try again. |
+| The site is not a Quick Vote server | The address in `config.js` points to something else. Use the `workers.dev` address that `wrangler deploy` printed. |
+| A voter page shows an error from the server | The Worker refused a request. The text shows the reason. Votes on the device are safe. |
 | `wrangler deploy` says the database ID is wrong | Check `database_id` in `worker/wrangler.toml`. |
 | `Address already in use` in local tests | An old test server holds the port. See [DEVELOPING.md](DEVELOPING.md). |
 

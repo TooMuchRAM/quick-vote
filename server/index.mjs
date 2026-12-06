@@ -5,7 +5,7 @@
 //   PORT           port to listen on (default 8080)
 //   DATA_DIR       folder for the database file (default ./data)
 //   SITE_DIR       folder with the site files (default ../ , the repository root)
-//   CREATE_CODE    organiser code that is required to make a poll (strongly recommended)
+//   CREATE_CODE    admin password that is required to make a poll and to open admin pages (strongly recommended)
 //   ALLOW_INDEXING set to 1 to let search engines index this server (default: they are told not to)
 import http from 'node:http';
 import fs from 'node:fs';

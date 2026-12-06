@@ -40,11 +40,11 @@
       "audience": { "@type": "Audience", "audienceType": "Teachers, club leaders, team organisers and event organisers" },
       "featureList": [
         "Ranked-choice (instant runoff) counting with round-by-round results",
-        "Single-booth polls that run on one device with no network",
-        "Multi-booth polls that add up the votes from many devices",
+        "One admin password to make polls and to open every admin page",
+        "A P-link that anyone can open to vote, with a required name",
         "Offline voting that sends votes when the signal returns",
-        "Show-of-hands totals for groups with no device",
-        "Optional pictures for each choice",
+        "Close, reopen and finalise a poll; see, change and delete responses",
+        "Up to 100 choices, each with an optional picture",
         "No accounts and no tracking"
       ],
       "codeRepository": "https://github.com/mieslep/quick-vote",
@@ -68,10 +68,8 @@
       <!-- This text is for search engines and for a browser with no JavaScript. The script replaces it. -->
       <section class="card narrow">
         <h1>Free ranked-choice voting for classes, clubs and events</h1>
-        <p>Quick Vote runs a ranked-choice vote (also called instant runoff) in minutes. Voters rank the choices: first, second, third. The app counts the votes and shows every round. There is no sign-up, and it works with no network after the page loads.</p>
-        <p><a class="button big" href="#/local/new">Make a single-booth poll</a></p>
-        <p><a class="button secondary" href="#/new">Make a multi-booth poll</a></p>
-        <noscript><p class="notice">Quick Vote needs JavaScript. Turn it on in your browser to make a poll.</p></noscript>
+        <p>Quick Vote runs a ranked-choice vote (also called instant runoff) in minutes. The organiser enters the admin password on this page, makes a poll, and shares the poll link. Each voter opens the link, enters their name, ranks the choices, and the app counts the votes and shows every round. There is no sign-up.</p>
+        <noscript><p class="notice">Quick Vote needs JavaScript. Turn it on in your browser to make or join a poll.</p></noscript>
         <p class="notice">Loading. If this message stays, the script did not start. Press F12 and read the Console tab. Open the site with an address that starts with https:// or http://localhost, not file://.</p>
       </section>
     </main>
@@ -79,7 +77,16 @@
     <section class="about" id="about" aria-labelledby="about-title">
       <h2 id="about-title">What is Quick Vote?</h2>
       <p>Quick Vote is a free web app that lets a group choose between options fairly. Each voter ranks the options in order. The app then counts the votes with instant-runoff voting, and shows each round of the count, so everyone can see how the winner came about.</p>
-      <p>Teachers use it for class votes: a project topic, a field trip or a party menu. Clubs, teams and youth groups use it to choose a name, a date or a prize. There is nothing to install and no account to make. The tap-to-rank screen is simple enough for young voters, and the booth host stays in control.</p>
+      <p>Teachers use it for class votes: a project topic, a field trip or a party menu. Clubs, teams and youth groups use it to choose a name, a date or a prize. There is nothing to install and no account to make. The tap-to-rank screen is simple enough for young voters.</p>
+
+      <h2>How a poll works</h2>
+      <ol>
+        <li>Run Quick Vote on your own server (see <a href="https://github.com/mieslep/quick-vote/blob/main/DOCKER.md">Docker or Podman</a>, or <a href="https://github.com/mieslep/quick-vote/blob/main/INSTALLING.md">Cloudflare</a>). The admin password is set on the server.</li>
+        <li>On the home page, enter the admin password. Then make a poll: the question, the choices (up to 100, each with an optional picture), and how many choices a voter may rank.</li>
+        <li>Share the <strong>P-link</strong> with everyone who should vote. Each voter opens the link, enters their name (required), taps the choices in order, and presses "Cast my vote".</li>
+        <li>The admin page shows the results and every response. The admin can close the vote, reopen it, and finalise the results. A finalised poll can be shared on a public results link.</li>
+        <li>The admin can also see, change and delete individual responses at any time before the poll is final.</li>
+      </ol>
 
       <h2>How ranked-choice (instant runoff) voting works</h2>
       <ol>
@@ -91,26 +98,22 @@
       </ol>
       <p>Because a vote moves to the next choice, similar options do not split the vote, and a voter never has to guess a "safe" choice. Read the <a href="ranked-choice-voting.html">full guide with a worked example</a>.</p>
 
-      <h2>One device, or many</h2>
-      <p><strong>A single-booth poll</strong> runs on one device, such as a classroom tablet or a laptop. Nothing leaves the device, and it works with no network after the page loads. The person who makes the poll sets a password to close voting and show the result.</p>
-      <p><strong>A multi-booth poll</strong> lets many groups vote at the same time, each on its own device. A voting centre that you set up (on Cloudflare, or on your own server) adds up all the votes. A group with a weak signal can vote offline. The booth sends its votes when the signal returns. A group that cannot use a device can count hands, and a host enters the totals.</p>
-      <p>You can run the voting centre on a school server or any computer with <a href="https://github.com/mieslep/quick-vote/blob/main/DOCKER.md">Docker or Podman</a>, with no Cloudflare account.</p>
-
       <h2>Privacy</h2>
-      <p>A ballot holds only the ranking, the group name and a random booth ID. It holds no voter name and no time of day. Quick Vote has no accounts and no tracking. A single-booth poll never sends anything to a server.</p>
+      <p>A ballot holds the voter's name and the ranking. Only the organiser (admin) can see the names, on the admin page. The public results link shows the count only, never names. The server does not keep the cast time of a ballot. Quick Vote has no accounts and no tracking.</p>
+      <p>Anyone who has the P-link can vote. The app does not stop one person from voting twice; the organiser watches the response list, as at a real polling station.</p>
 
       <h2>Questions</h2>
       <details>
         <summary>Do voters need an account?</summary>
-        <p>No. A voter taps the choices in order and presses "Cast my vote". The booth host runs the device.</p>
+        <p>No. A voter opens the P-link, enters their name, taps the choices in order and presses "Cast my vote".</p>
+      </details>
+      <details>
+        <summary>What is the admin password?</summary>
+        <p>It is set on the server, in the <code>CREATE_CODE</code> setting (the <code>.env</code> file with Docker). Enter it on the home page to make polls and to open the admin page of any poll on that server.</p>
       </details>
       <details>
         <summary>Does it work with no internet?</summary>
-        <p>A single-booth poll works with no network once the page has loaded. A multi-booth booth needs a signal when the host first opens it. After that, it saves votes on the device and sends them when the signal returns.</p>
-      </details>
-      <details>
-        <summary>Is it free?</summary>
-        <p>Yes. Quick Vote is open source. A multi-booth poll needs a voting centre that you run on Cloudflare. The free plan is usually enough for classes and clubs.</p>
+        <p>The site needs a signal when a voter first opens the poll link. After that, votes are saved on the device and sent by themselves when the signal returns. The page says plainly when votes are only on the device.</p>
       </details>
       <details>
         <summary>Can I add pictures?</summary>
@@ -122,7 +125,7 @@
       </details>
       <details>
         <summary>Where is the code?</summary>
-        <p>The code is on <a href="https://github.com/mieslep/quick-vote">GitHub</a>. The repository has a guide to set up your own voting centre, and a guide for people who want to contribute.</p>
+        <p>The code is on <a href="https://github.com/mieslep/quick-vote">GitHub</a>. The repository has a guide to set up your own server, and a guide for people who want to contribute.</p>
       </details>
     </section>
 

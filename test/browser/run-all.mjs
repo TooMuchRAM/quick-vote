@@ -14,7 +14,7 @@ const backend = process.argv.includes('--node') ? 'node' : 'wrangler';
 const port = process.env.QUICK_VOTE_TEST_PORT || '8788';
 const code = process.env.QUICK_VOTE_TEST_CODE || 'abc123';
 const wrangler = path.join(root, 'node_modules', '.bin', 'wrangler');
-const suites = ['multi-booth.mjs', 'single-booth.mjs', 'connect.mjs'];
+const suites = ['home-admin.mjs', 'vote-flow.mjs'];
 const env = { ...process.env, QUICK_VOTE_TEST_API: `http://localhost:${port}`, QUICK_VOTE_TEST_CODE: code };
 const data = fs.mkdtempSync(path.join(os.tmpdir(), 'quick-vote-test-'));
 

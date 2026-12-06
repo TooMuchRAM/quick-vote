@@ -1,7 +1,7 @@
-const MAX_CHOICES = 12;
+const MAX_CHOICES = 100;
 const MAX_IMAGE_CHARS = 150_000;
 const MAX_BATCH = 50;
-const MAX_MANUAL = 5000;
+const MAX_NAME = 100;
 const ID_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
 
 class HttpError extends Error {
@@ -13,7 +13,7 @@ class HttpError extends Error {
 
 const cors = (env) => ({
   'access-control-allow-origin': env.ALLOWED_ORIGIN || '*',
-  'access-control-allow-headers': 'content-type, authorization, x-booth-password',
+  'access-control-allow-headers': 'content-type, authorization',
   'access-control-allow-methods': 'GET, POST, OPTIONS',
   'access-control-max-age': '86400',
 });
@@ -35,16 +35,6 @@ function newPollId() {
 
 async function sha256(text) {
   return b64(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))));
-}
-
-async function hashPassword(password, salt) {
-  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
-  const bits = await crypto.subtle.deriveBits(
-    { name: 'PBKDF2', hash: 'SHA-256', salt: new TextEncoder().encode(salt), iterations: 100_000 },
-    key,
-    256,
-  );
-  return b64(new Uint8Array(bits));
 }
 
 function same(a, b) {
@@ -74,20 +64,21 @@ const publicPoll = (poll, choices) => ({
   title: poll.title,
   description: poll.description,
   maxRanks: poll.max_ranks,
-  boothMinutes: poll.booth_minutes,
   status: poll.status,
   choices,
 });
 
-async function requireBooth(env, request, poll) {
-  const password = request.headers.get('x-booth-password') || '';
-  const hash = await hashPassword(password, poll.booth_salt);
-  if (!same(hash, poll.booth_hash)) throw new HttpError(401, 'Wrong booth password.');
+// Two keys open the admin page: the poll's own admin key, and the server-wide
+// admin password (CREATE_CODE, the one from the Docker .env file).
+async function isAdmin(env, request, poll) {
+  const key = (request.headers.get('authorization') || '').replace(/^Bearer /, '');
+  if (!key) return false;
+  if (same(await sha256(key), poll.admin_hash)) return true;
+  return !!env.CREATE_CODE && same(key, env.CREATE_CODE);
 }
 
 async function requireAdmin(env, request, poll) {
-  const key = (request.headers.get('authorization') || '').replace(/^Bearer /, '');
-  if (!key || !same(await sha256(key), poll.admin_hash)) throw new HttpError(401, 'Wrong admin key.');
+  if (!(await isAdmin(env, request, poll))) throw new HttpError(401, 'Wrong admin key or password.');
 }
 
 async function readBody(request) {
@@ -104,34 +95,34 @@ const text = (value, max, name) => {
   return out;
 };
 
-function cleanCounts(raw, validIds) {
-  const counts = {};
-  for (const [key, value] of Object.entries(raw || {})) {
-    const n = parseInt(value, 10);
-    if (!validIds.has(key) || !Number.isFinite(n) || n < 0 || n > MAX_MANUAL) {
-      throw new HttpError(400, `Each count must be a whole number from 0 to ${MAX_MANUAL}.`);
-    }
-    if (n > 0) counts[key] = n;
+// A choice label has no character limit. It only has to be non-empty.
+const label = (value) => {
+  const out = typeof value === 'string' ? value.trim() : '';
+  if (!out) throw new HttpError(400, 'Each choice needs a label.');
+  return out;
+};
+
+const voterName = (value) => {
+  const out = text(value, MAX_NAME, 'The voter name');
+  if (!out) throw new HttpError(400, 'Every vote needs a name.');
+  return out;
+};
+
+function cleanRanking(raw, poll, validIds) {
+  const ranking = Array.isArray(raw) ? raw : [];
+  const unique = new Set(ranking);
+  if (ranking.length < 1 || ranking.length > poll.max_ranks || unique.size !== ranking.length
+    || !ranking.every((r) => validIds.has(r))) {
+    throw new HttpError(400, 'A ballot is not valid.');
   }
-  return counts;
+  return ranking;
 }
 
-async function allManual(env, id) {
-  const { results: byAdmin } = await env.DB.prepare('SELECT booth, counts FROM manual_counts WHERE poll_id = ? ORDER BY booth')
-    .bind(id).all();
-  const { results: byBooth } = await env.DB.prepare('SELECT booth, counts FROM hand_counts WHERE poll_id = ? ORDER BY booth')
-    .bind(id).all();
-  return [
-    ...byAdmin.map((row) => ({ booth: row.booth, counts: JSON.parse(row.counts), source: 'admin' })),
-    ...byBooth.map((row) => ({ booth: row.booth, counts: JSON.parse(row.counts), source: 'booth' })),
-  ];
-}
-
-async function allRankings(env, id) {
+async function allBallots(env, id) {
   const { results } = await env.DB.prepare(
-    'SELECT booth, ranking FROM ballots WHERE poll_id = ? ORDER BY RANDOM()',
+    'SELECT client_id, voter_name, ranking FROM ballots WHERE poll_id = ? ORDER BY id',
   ).bind(id).all();
-  return results.map((row) => ({ booth: row.booth, ranking: JSON.parse(row.ranking) }));
+  return results.map((row) => ({ clientId: row.client_id, name: row.voter_name, ranking: JSON.parse(row.ranking) }));
 }
 
 // ---------- routes ----------
@@ -139,40 +130,32 @@ async function allRankings(env, id) {
 async function createPoll(env, request) {
   const body = await readBody(request);
   if (env.CREATE_CODE && !same(String(body.createCode || ''), env.CREATE_CODE)) {
-    throw new HttpError(403, 'The organiser code is wrong.');
+    throw new HttpError(403, 'The admin password is wrong.');
   }
   const title = text(body.title, 120, 'The title');
   if (!title) throw new HttpError(400, 'The poll needs a title.');
   const description = text(body.description, 500, 'The description');
-  const password = typeof body.boothPassword === 'string' ? body.boothPassword : '';
-  if (password.length < 4 || password.length > 100) {
-    throw new HttpError(400, 'The booth password needs 4 to 100 characters.');
-  }
   const choices = Array.isArray(body.choices) ? body.choices : [];
   if (choices.length < 2 || choices.length > MAX_CHOICES) {
     throw new HttpError(400, `A poll needs 2 to ${MAX_CHOICES} choices.`);
   }
   const clean = choices.map((c) => {
-    const label = text(c && c.label, 60, 'A choice label');
-    if (!label) throw new HttpError(400, 'Each choice needs a label.');
+    const cleanLabel = label(c && c.label);
     const image = c.image ? String(c.image) : null;
     if (image && (!image.startsWith('data:image/') || image.length > MAX_IMAGE_CHARS)) {
       throw new HttpError(400, 'A choice picture is not valid or is too large.');
     }
-    return { label, image };
+    return { label: cleanLabel, image };
   });
   const maxRanks = Math.min(Math.max(parseInt(body.maxRanks, 10) || 3, 1), clean.length);
-  const minutes = parseInt(body.boothMinutes, 10);
-  const boothMinutes = Number.isFinite(minutes) && minutes > 0 ? Math.min(minutes, 1440) : null;
 
   const id = newPollId();
   const adminKey = b64(randomBytes(24));
-  const salt = b64(randomBytes(16));
   const statements = [
     env.DB.prepare(
-      `INSERT INTO polls (id, title, description, max_ranks, booth_minutes, booth_salt, booth_hash, admin_hash, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).bind(id, title, description, maxRanks, boothMinutes, salt, await hashPassword(password, salt), await sha256(adminKey), Date.now()),
+      `INSERT INTO polls (id, title, description, max_ranks, admin_hash, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    ).bind(id, title, description, maxRanks, await sha256(adminKey), Date.now()),
     ...clean.map((c, i) =>
       env.DB.prepare('INSERT INTO choices (poll_id, position, label, image) VALUES (?, ?, ?, ?)').bind(id, i, c.label, c.image),
     ),
@@ -181,77 +164,42 @@ async function createPoll(env, request) {
   return reply(env, { id, adminKey }, 201);
 }
 
-async function boothLogin(env, request, id) {
-  const poll = await getPoll(env, id);
-  const body = await readBody(request);
-  const hash = await hashPassword(String(body.password || ''), poll.booth_salt);
-  if (!same(hash, poll.booth_hash)) throw new HttpError(401, 'Wrong booth password.');
-  return reply(env, { ...publicPoll(poll, await getChoices(env, id)), now: Date.now() });
+// The admin password on the server opens the admin page of every poll.
+async function listPolls(env, request) {
+  const key = (request.headers.get('authorization') || '').replace(/^Bearer /, '');
+  if (!env.CREATE_CODE || !same(key, env.CREATE_CODE)) {
+    throw new HttpError(403, 'The admin password is wrong.');
+  }
+  const { results } = await env.DB.prepare(
+    `SELECT p.id, p.title, p.status, p.created_at AS createdAt, COUNT(b.id) AS ballots
+     FROM polls p LEFT JOIN ballots b ON b.poll_id = p.id
+     GROUP BY p.id ORDER BY p.created_at DESC`,
+  ).all();
+  return reply(env, { polls: results });
 }
 
 async function submitBallots(env, request, id) {
   const poll = await getPoll(env, id);
-  await requireBooth(env, request, poll);
   const body = await readBody(request);
   const ballots = Array.isArray(body.ballots) ? body.ballots : [];
   if (ballots.length > MAX_BATCH) throw new HttpError(400, `Send at most ${MAX_BATCH} ballots.`);
-  const report = body.report || {};
-  const boothId = text(report.boothId, 64, 'The booth id');
-  const boothName = text(report.booth, 40, 'The section name') || 'Unnamed';
-  if (!boothId) throw new HttpError(400, 'The booth report is missing.');
-  const count = (n) => Math.max(0, Math.min(parseInt(n, 10) || 0, 1_000_000));
-  const boothMode = report.mode === 'hands' ? 'hands' : 'ranked';
-  const time = (v) => (Number.isFinite(v) && v > 0 ? Math.round(v) : null);
   const now = Date.now();
   const valid = new Set((await getChoices(env, id)).map((c) => c.id));
 
-  const statements = [
-    env.DB.prepare(
-      `INSERT INTO booth_reports (poll_id, booth_id, booth, cast_total, discarded, mode, start_at, end_at)
-       SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM polls WHERE id = ? AND status != 'final')
-       ON CONFLICT (poll_id, booth_id) DO UPDATE SET
-         booth = excluded.booth,
-         mode = excluded.mode,
-         cast_total = CASE WHEN excluded.mode = 'hands' THEN excluded.cast_total ELSE MAX(cast_total, excluded.cast_total) END,
-         discarded = CASE WHEN excluded.mode = 'hands' THEN excluded.discarded ELSE MAX(discarded, excluded.discarded) END,
-         start_at = excluded.start_at,
-         end_at = excluded.end_at`,
-    ).bind(id, boothId, boothName, count(report.castTotal), count(report.discarded), boothMode, time(report.startAt), time(report.endAt), id),
-  ];
-  // A booth in show-of-hands mode sends its totals in the report. A newer send replaces an older one.
-  let hands = null;
-  if (boothMode === 'hands' && report.hands) {
-    const counts = cleanCounts(report.hands.counts, valid.size ? new Set([...valid].map(String)) : new Set());
-    const total = Object.values(counts).reduce((sum, n) => sum + n, 0);
-    const castAt = Math.min(Number.isFinite(report.hands.castAt) ? report.hands.castAt : now, now);
-    if (total > 0) {
-      hands = { counts, total, castAt: Math.round(castAt) };
-      statements.push(env.DB.prepare(
-        `INSERT INTO hand_counts (poll_id, booth_id, booth, counts, total, cast_at)
-         SELECT ?, ?, ?, ?, ?, ? WHERE EXISTS (
-           SELECT 1 FROM polls WHERE id = ? AND (status = 'open' OR (status = 'closed' AND closed_at >= ?)))
-         ON CONFLICT (poll_id, booth_id) DO UPDATE SET
-           booth = excluded.booth, counts = excluded.counts, total = excluded.total, cast_at = excluded.cast_at
-         WHERE excluded.cast_at >= hand_counts.cast_at`,
-      ).bind(id, boothId, boothName, JSON.stringify(counts), total, hands.castAt, id, hands.castAt));
-    }
-  }
+  const statements = [];
   for (const b of ballots) {
     const clientId = typeof b.clientId === 'string' ? b.clientId.slice(0, 64) : '';
-    const ranking = Array.isArray(b.ranking) ? b.ranking : [];
-    const unique = new Set(ranking);
-    if (!clientId || ranking.length < 1 || ranking.length > poll.max_ranks || unique.size !== ranking.length
-      || !ranking.every((r) => valid.has(r))) {
-      throw new HttpError(400, 'A ballot is not valid.');
-    }
-    // The booth sends a cast time that it corrects with the server clock. A time in the future is not trusted.
+    if (!clientId) throw new HttpError(400, 'A ballot is not valid.');
+    const name = voterName(b.name);
+    const ranking = cleanRanking(b.ranking, poll, valid);
+    // The client sends a cast time that it corrects with the server clock. A time in the future is not trusted.
     const castAt = Math.min(Number.isFinite(b.castAt) ? b.castAt : now, now);
     // Open: accept. Closed: accept only a ballot cast before the poll closed. Final: refuse.
     statements.push(env.DB.prepare(
-      `INSERT OR IGNORE INTO ballots (poll_id, client_id, booth_id, booth, ranking)
-       SELECT ?, ?, ?, ?, ? WHERE EXISTS (
+      `INSERT OR IGNORE INTO ballots (poll_id, client_id, voter_name, ranking)
+       SELECT ?, ?, ?, ? WHERE EXISTS (
          SELECT 1 FROM polls WHERE id = ? AND (status = 'open' OR (status = 'closed' AND closed_at >= ?)))`,
-    ).bind(id, clientId, boothId, boothName, JSON.stringify(ranking), id, castAt));
+    ).bind(id, clientId, name, JSON.stringify(ranking), id, castAt));
   }
   await env.DB.batch(statements);
 
@@ -265,11 +213,9 @@ async function submitBallots(env, request, id) {
     stored = new Set(results.map((r) => r.client_id));
   }
   const fresh = await getPoll(env, id);
-  const row = await env.DB.prepare('SELECT cast_at FROM hand_counts WHERE poll_id = ? AND booth_id = ?').bind(id, boothId).first();
   return reply(env, {
     accepted: ids.filter((c) => stored.has(c)),
     rejected: ids.filter((c) => !stored.has(c)),
-    handsAcceptedAt: row ? row.cast_at : null,
     status: fresh.status,
     now: Date.now(),
   });
@@ -279,27 +225,13 @@ async function adminView(env, request, id) {
   const poll = await getPoll(env, id);
   await requireAdmin(env, request, poll);
   const choices = await getChoices(env, id);
-  const { results: booths } = await env.DB.prepare(
-    `SELECT r.booth_id AS boothId, r.booth, r.mode, r.cast_total AS cast, r.discarded, r.start_at AS startAt, r.end_at AS endAt,
-            (SELECT COUNT(*) FROM ballots b WHERE b.poll_id = r.poll_id AND b.booth_id = r.booth_id)
-              + COALESCE((SELECT h.total FROM hand_counts h WHERE h.poll_id = r.poll_id AND h.booth_id = r.booth_id), 0) AS received
-     FROM booth_reports r WHERE r.poll_id = ? ORDER BY r.booth, r.booth_id`,
-  ).bind(id).all();
-  const total = booths.reduce((sum, b) => sum + b.received, 0);
-  const pending = booths.reduce((sum, b) => sum + Math.max(b.cast - b.received - b.discarded, 0), 0);
-  const out = {
+  const ballots = await allBallots(env, id);
+  return reply(env, {
     ...publicPoll(poll, choices),
     resultsPublic: !!poll.results_public,
-    countMode: poll.count_mode,
-    handsMode: poll.hands_mode,
-    manual: await allManual(env, id),
-    total,
-    pending,
-    booths,
-  };
-  // Ballots stay hidden until voting closes. After that the count is provisional until the poll is final.
-  if (poll.status !== 'open') out.ballots = await allRankings(env, id);
-  return reply(env, out);
+    total: ballots.length,
+    ballots,
+  });
 }
 
 async function closePoll(env, request, id) {
@@ -307,6 +239,14 @@ async function closePoll(env, request, id) {
   await requireAdmin(env, request, poll);
   await env.DB.prepare("UPDATE polls SET status = 'closed', closed_at = ? WHERE id = ? AND status = 'open'")
     .bind(Date.now(), id).run();
+  return reply(env, { status: (await getPoll(env, id)).status });
+}
+
+async function reopenPoll(env, request, id) {
+  const poll = await getPoll(env, id);
+  await requireAdmin(env, request, poll);
+  await env.DB.prepare("UPDATE polls SET status = 'open', closed_at = NULL WHERE id = ? AND status = 'closed'")
+    .bind(id).run();
   return reply(env, { status: (await getPoll(env, id)).status });
 }
 
@@ -318,38 +258,6 @@ async function finalizePoll(env, request, id) {
   return reply(env, { status: 'final' });
 }
 
-async function setManual(env, request, id) {
-  const poll = await getPoll(env, id);
-  await requireAdmin(env, request, poll);
-  if (poll.status === 'final') throw new HttpError(409, 'The poll is final.');
-  const body = await readBody(request);
-  const booth = text(body.booth, 40, 'The group name');
-  if (!booth) throw new HttpError(400, 'The group needs a name.');
-  const valid = new Set((await getChoices(env, id)).map((c) => String(c.id)));
-  const counts = cleanCounts(body.counts, valid);
-  // An empty count removes the group.
-  if (Object.keys(counts).length === 0) {
-    await env.DB.prepare('DELETE FROM manual_counts WHERE poll_id = ? AND booth = ?').bind(id, booth).run();
-  } else {
-    await env.DB.prepare(
-      `INSERT INTO manual_counts (poll_id, booth, counts) VALUES (?, ?, ?)
-       ON CONFLICT (poll_id, booth) DO UPDATE SET counts = excluded.counts`,
-    ).bind(id, booth, JSON.stringify(counts)).run();
-  }
-  return reply(env, { manual: await allManual(env, id) });
-}
-
-async function setMode(env, request, id) {
-  const poll = await getPoll(env, id);
-  await requireAdmin(env, request, poll);
-  if (poll.status === 'final') throw new HttpError(409, 'The poll is final.');
-  const body = await readBody(request);
-  const mode = body.mode === 'site' ? 'site' : body.mode === 'ballot' ? 'ballot' : poll.count_mode;
-  const handsMode = body.handsMode === 'estimate' ? 'estimate' : body.handsMode === 'first' ? 'first' : poll.hands_mode;
-  await env.DB.prepare('UPDATE polls SET count_mode = ?, hands_mode = ? WHERE id = ?').bind(mode, handsMode, id).run();
-  return reply(env, { countMode: mode, handsMode });
-}
-
 async function shareResults(env, request, id) {
   const poll = await getPoll(env, id);
   await requireAdmin(env, request, poll);
@@ -359,31 +267,57 @@ async function shareResults(env, request, id) {
   return reply(env, { resultsPublic: !!body.public });
 }
 
+// The admin can change a response (name and ranking) while the poll is not final.
+async function editBallot(env, request, id) {
+  const poll = await getPoll(env, id);
+  await requireAdmin(env, request, poll);
+  if (poll.status === 'final') throw new HttpError(409, 'The poll is final.');
+  const body = await readBody(request);
+  const clientId = typeof body.clientId === 'string' ? body.clientId.slice(0, 64) : '';
+  const valid = new Set((await getChoices(env, id)).map((c) => c.id));
+  const name = voterName(body.name);
+  const ranking = cleanRanking(body.ranking, poll, valid);
+  const existing = await env.DB.prepare('SELECT id FROM ballots WHERE poll_id = ? AND client_id = ?').bind(id, clientId).first();
+  if (!existing) throw new HttpError(404, 'Vote not found.');
+  await env.DB.prepare('UPDATE ballots SET voter_name = ?, ranking = ? WHERE poll_id = ? AND client_id = ?')
+    .bind(name, JSON.stringify(ranking), id, clientId).run();
+  return reply(env, { ballots: await allBallots(env, id) });
+}
+
+async function deleteBallot(env, request, id) {
+  const poll = await getPoll(env, id);
+  await requireAdmin(env, request, poll);
+  if (poll.status === 'final') throw new HttpError(409, 'The poll is final.');
+  const body = await readBody(request);
+  const clientId = typeof body.clientId === 'string' ? body.clientId.slice(0, 64) : '';
+  const res = await env.DB.prepare('DELETE FROM ballots WHERE poll_id = ? AND client_id = ?').bind(id, clientId).run();
+  if (!res.meta.changes) throw new HttpError(404, 'Vote not found.');
+  return reply(env, { ballots: await allBallots(env, id) });
+}
+
 async function publicResults(env, id) {
   const poll = await getPoll(env, id);
   if (poll.status !== 'final' || !poll.results_public) {
     throw new HttpError(403, 'The results are not shared.');
   }
-  const ballots = await allRankings(env, id);
+  const { results } = await env.DB.prepare('SELECT ranking FROM ballots WHERE poll_id = ? ORDER BY RANDOM()').bind(id).all();
   return reply(env, {
     ...publicPoll(poll, await getChoices(env, id)),
-    countMode: poll.count_mode,
-    handsMode: poll.hands_mode,
-    manual: await allManual(env, id),
-    ballots,
+    // The public result holds no voter names.
+    ballots: results.map((row) => JSON.parse(row.ranking)),
   });
 }
 
 async function publicInfo(env, id) {
   const poll = await getPoll(env, id);
-  return reply(env, { id: poll.id, title: poll.title, status: poll.status });
+  return reply(env, publicPoll(poll, await getChoices(env, id)));
 }
 
-// Lets the site test an address, and an organiser code, before it saves them.
+// Lets the home page test the admin password before it saves it.
 async function checkCode(env, request) {
   const body = await readBody(request);
   if (env.CREATE_CODE && !same(String(body.createCode || ''), env.CREATE_CODE)) {
-    throw new HttpError(403, 'The organiser code is wrong.');
+    throw new HttpError(403, 'The admin password is wrong.');
   }
   return reply(env, { ok: true });
 }
@@ -391,22 +325,23 @@ async function checkCode(env, request) {
 async function route(request, env) {
   const { pathname } = new URL(request.url);
   const method = request.method;
-  if (method === 'GET' && pathname === '/api/ping') return reply(env, { ok: true, createCodeRequired: !!env.CREATE_CODE });
+  if (method === 'GET' && pathname === '/api/ping') return reply(env, { ok: true, adminPasswordRequired: !!env.CREATE_CODE });
   if (method === 'POST' && pathname === '/api/check-code') return checkCode(env, request);
+  if (method === 'GET' && pathname === '/api/admin/polls') return listPolls(env, request);
   if (method === 'POST' && pathname === '/api/polls') return createPoll(env, request);
-  const m = pathname.match(/^\/api\/polls\/([a-z0-9]+)(?:\/([a-z]+))?$/);
+  const m = pathname.match(/^\/api\/polls\/([a-z0-9]+)(?:\/([a-z-]+))?$/);
   if (!m) throw new HttpError(404, 'Not found.');
   const [, id, action] = m;
   if (method === 'GET' && !action) return publicInfo(env, id);
   if (method === 'GET' && action === 'admin') return adminView(env, request, id);
   if (method === 'GET' && action === 'results') return publicResults(env, id);
-  if (method === 'POST' && action === 'booth') return boothLogin(env, request, id);
   if (method === 'POST' && action === 'ballots') return submitBallots(env, request, id);
   if (method === 'POST' && action === 'close') return closePoll(env, request, id);
-  if (method === 'POST' && action === 'manual') return setManual(env, request, id);
-  if (method === 'POST' && action === 'mode') return setMode(env, request, id);
+  if (method === 'POST' && action === 'reopen') return reopenPoll(env, request, id);
   if (method === 'POST' && action === 'finalize') return finalizePoll(env, request, id);
   if (method === 'POST' && action === 'share') return shareResults(env, request, id);
+  if (method === 'POST' && action === 'edit-ballot') return editBallot(env, request, id);
+  if (method === 'POST' && action === 'delete-ballot') return deleteBallot(env, request, id);
   throw new HttpError(404, 'Not found.');
 }
 
