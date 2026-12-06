@@ -530,11 +530,9 @@ function runVoting(id, poll) {
       document.getElementById('voter-name').value = '';
       const overlay = document.createElement('div');
       overlay.className = 'thanks';
-      overlay.innerHTML = '<div class="big-emoji">✅</div><h1>Vote cast!</h1><p>Thank you. The next voter can step up.</p>';
+      overlay.innerHTML = '<div class="big-emoji">✅</div><h1>Vote cast!</h1><p>Thank you so much!</p>';
       const close = () => { overlay.remove(); render(); };
-      overlay.addEventListener('click', close);
       document.body.appendChild(overlay);
-      setTimeout(close, 2500);
       sync();
     });
     paint();
