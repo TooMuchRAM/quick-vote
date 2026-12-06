@@ -383,6 +383,11 @@ async function publicInfo(env, id) {
   return reply(env, { id: poll.id, title: poll.title, status: poll.status });
 }
 
+async function openPollInfo(env) {
+  const poll = await env.DB.prepare("SELECT id, title FROM polls WHERE status = 'open' ORDER BY created_at DESC LIMIT 1").first();
+  return reply(env, poll ? { id: poll.id, title: poll.title } : { id: null });
+}
+
 // Lets the site test an address, and an organiser code, before it saves them.
 async function checkCode(env, request) {
   const body = await readBody(request);
@@ -398,6 +403,7 @@ async function route(request, env) {
   if (method === 'GET' && pathname === '/api/ping') return reply(env, { ok: true, createCodeRequired: !!env.CREATE_CODE });
   if (method === 'POST' && pathname === '/api/check-code') return checkCode(env, request);
   if (method === 'POST' && pathname === '/api/polls') return createPoll(env, request);
+  if (method === 'GET' && pathname === '/api/open-poll') return openPollInfo(env);
   const m = pathname.match(/^\/api\/polls\/([a-z0-9]+)(?:\/([a-z]+))?$/);
   if (!m) throw new HttpError(404, 'Not found.');
   const [, id, action] = m;
