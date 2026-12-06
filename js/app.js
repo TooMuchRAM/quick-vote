@@ -59,6 +59,7 @@ async function api(path, { method = 'GET', body, headers = {}, base } = {}) {
   if (!res.ok) {
     const err = new Error(data.error || `Error ${res.status}`);
     err.status = res.status;
+    err.data = data;
     throw err;
   }
   return data;
@@ -316,6 +317,13 @@ function home() {
 // ---------- make a poll ----------
 
 function newPoll(local = false) {
+  if (local) {
+    const open = listLocalPolls().find((p) => p.status === 'open');
+    if (open) {
+      location.hash = `#/local/${open.id}`;
+      return;
+    }
+  }
   if (!local) {
     apiBase = settings().apiBase || CONFIG_API;
     if (!apiBase) {
@@ -334,7 +342,7 @@ function newPoll(local = false) {
         <label for="description">Notes for voters (optional)</label>
         <textarea id="description" maxlength="500"></textarea>
         <label for="max-ranks">How many choices can each voter rank?</label>
-        <input type="number" id="max-ranks" min="1" max="12" value="3" required>
+        <input type="number" id="max-ranks" min="1" max="100" value="3" required>
         ${local ? `
         <label for="booth-password">Password to close voting</label>
         <input type="text" id="booth-password" minlength="4" maxlength="100" required autocomplete="off">
@@ -346,7 +354,7 @@ function newPoll(local = false) {
         <input type="text" id="booth-password" minlength="4" maxlength="100" required autocomplete="off">
         <p class="muted">Give this password to each booth host. A booth host runs a booth on one device.</p>`}
         <h2>Choices</h2>
-        <p class="muted">Add 2 to 12 choices. A picture is optional.</p>
+        <p class="muted">Add 2 to 100 choices. A picture is optional.</p>
         <div id="choices"></div>
         <div class="row"><button class="button secondary" type="button" id="add-choice">Add a choice</button></div>
         ${local || storedCode ? '' : `
@@ -359,12 +367,12 @@ function newPoll(local = false) {
 
   const list = document.getElementById('choices');
   const addRow = () => {
-    if (list.children.length >= 12) return;
+    if (list.children.length >= 100) return;
     const row = document.createElement('div');
     row.className = 'choice-row';
     row.innerHTML = `
       <label class="thumb" title="Add a picture">📷<input type="file" accept="image/*"></label>
-      <input type="text" maxlength="60" placeholder="Choice name" aria-label="Choice name" required>
+      <input type="text" placeholder="Choice name" aria-label="Choice name" required>
       <button class="button secondary remove" type="button" aria-label="Remove this choice">Remove</button>`;
     const thumb = row.querySelector('.thumb');
     row.querySelector('input[type=file]').addEventListener('change', async (e) => {
@@ -434,7 +442,8 @@ function newPoll(local = false) {
       store('qv:mypolls', [{ id: created.id, title: created.title, adminKey: created.adminKey, api: apiBase, createdAt: Date.now() }, ...(store('qv:mypolls') || [])].slice(0, 50));
       showCreated(created);
     } catch (err) {
-      errBox.innerHTML = `<p class="error">${esc(err.message)}${storedCode && err.status === 403 ? ' <a href="#/connect">Connect again</a> with the right code.' : ''}</p>`;
+      const openLink = err.status === 409 && err.data && err.data.pollId ? ` <a href="#/p/${esc(err.data.pollId)}">Open the poll that is already running</a>.` : '';
+      errBox.innerHTML = `<p class="error">${esc(err.message)}${openLink}${storedCode && err.status === 403 ? ' <a href="#/connect">Connect again</a> with the right code.' : ''}</p>`;
       btn.disabled = false;
     }
   });
