@@ -1,4 +1,4 @@
-const MAX_CHOICES = 100;
+const MAX_CHOICES = 12;
 const MAX_IMAGE_CHARS = 150_000;
 const MAX_BATCH = 50;
 const MAX_MANUAL = 5000;
@@ -141,10 +141,6 @@ async function createPoll(env, request) {
   if (env.CREATE_CODE && !same(String(body.createCode || ''), env.CREATE_CODE)) {
     throw new HttpError(403, 'The organiser code is wrong.');
   }
-  const openPoll = await env.DB.prepare("SELECT id, title FROM polls WHERE status = 'open' ORDER BY created_at DESC LIMIT 1").first();
-  if (openPoll) {
-    return reply(env, { error: `A poll is already open: "${openPoll.title}". Open its link instead of making a new one.`, pollId: openPoll.id }, 409);
-  }
   const title = text(body.title, 120, 'The title');
   if (!title) throw new HttpError(400, 'The poll needs a title.');
   const description = text(body.description, 500, 'The description');
@@ -157,7 +153,7 @@ async function createPoll(env, request) {
     throw new HttpError(400, `A poll needs 2 to ${MAX_CHOICES} choices.`);
   }
   const clean = choices.map((c) => {
-    const label = text(c && c.label, Infinity, 'A choice label');
+    const label = text(c && c.label, 60, 'A choice label');
     if (!label) throw new HttpError(400, 'Each choice needs a label.');
     const image = c.image ? String(c.image) : null;
     if (image && (!image.startsWith('data:image/') || image.length > MAX_IMAGE_CHARS)) {
