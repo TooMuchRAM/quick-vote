@@ -316,7 +316,7 @@ function home() {
 
 // ---------- make a poll ----------
 
-function newPoll(local = false) {
+async function newPoll(local = false) {
   if (local) {
     const open = listLocalPolls().find((p) => p.status === 'open');
     if (open) {
@@ -329,6 +329,14 @@ function newPoll(local = false) {
     if (!apiBase) {
       location.hash = '#/connect';
       return;
+    }
+    try {
+      const open = await api('/api/open-poll');
+      if (open && open.id) {
+        location.hash = `#/p/${open.id}`;
+        return;
+      }
+    } catch {
     }
   }
   const storedCode = settings().createCode;
